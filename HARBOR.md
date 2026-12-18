@@ -5,9 +5,10 @@ single process, and from LiveKit 2.24.0 on (WebRTC m144) the remote audio crackl
 rooms play at once. The fork stops LiveKit from sharing one audio processing module (APM) between
 rooms. Everything else is upstream, unchanged.
 
-Branches are named `harbor/v<upstream tag>`; the one in use is `harbor/v2.29.0`, published as
-`co.harbor:livekit-android:2.29.0-harbor.<n>` to
-`https://maven.pkg.github.com/Harbor-Systems/android-shared`.
+Branches are named `harbor/v<upstream tag>`, each starting at that tag; the one in use is
+`harbor/v2.29.0`, published from its head as `co.harbor:livekit-android:2.29.0-harbor.<n>` to
+`https://maven.pkg.github.com/Harbor-Systems/android-shared`. Changes reach it through pull requests
+from topic branches. The fork's `main` only mirrors upstream and is never published.
 
 ## The problem
 
@@ -46,7 +47,10 @@ longer installed. The Monitor uses neither. The providers stay, because `Room` a
    APM change with its test, and the publishing coordinates); bump `VERSION_NAME` to
    `<tag>-harbor.1`.
 3. Run `./gradlew :livekit-android-test:testDebugUnitTest`; `RTCModuleAudioProcessingTest` must
-   pass.
+   pass. Run `./gradlew :livekit-android-sdk:detektRelease`: the release baseline keys two findings on
+   `peerConnectionFactoryManager`'s source text, so if the tag changed that function, update those
+   two entries in `livekit-android-sdk/detekt-baseline-release.xml` (regenerate with
+   `detektBaselineRelease` and keep only the `RTCModule` lines).
 4. Check the WebRTC version the tag pulls (`io.github.webrtc-sdk:android-prefixed` in
    `gradle/libs.versions.toml`). LiveKit 2.29.1 and later are on WebRTC 150, where a remote video
    track recreated at join can lose its sink and stay black
