@@ -188,5 +188,16 @@ afterEvaluate {
                 version = VERSION_NAME
             }
         }
+        // Harbor fork: published as co.harbor:livekit-android to Harbor's package registry.
+        repositories {
+            maven {
+                name = "HarborPackages"
+                url = uri("https://maven.pkg.github.com/Harbor-Systems/android-shared")
+                credentials {
+                    username = System.getenv("GITHUB_ACTOR")
+                    password = System.getenv("GITHUB_TOKEN")
+                }
+            }
+        }
     }
 }
