@@ -363,12 +363,14 @@ internal object RTCModule {
         @Named(InjectionNames.OVERRIDE_PEER_CONNECTION_FACTORY_OPTIONS)
         peerConnectionFactoryOptions: PeerConnectionFactory.Options?,
         memoryManager: CloseableManager,
-        audioProcessingFactory: AudioProcessingFactory,
     ): PeerConnectionFactoryManager {
         return executeBlockingOnRTCThread(LibWebrtcInitializationThreadToken) {
             val peerConnectionFactory = PeerConnectionFactory.builder()
                 .setAudioDeviceModule(audioDeviceModule)
-                .setAudioProcessingFactory(audioProcessingFactory)
+                // Harbor fork: no setAudioProcessingFactory. LiveKit's factory hands every
+                // PeerConnectionFactory the same process-wide APM; since WebRTC m144 it resamples
+                // playout and writes it back, so two rooms crackle. Each factory now builds its
+                // own built-in APM. See HARBOR.md.
                 .setVideoEncoderFactory(videoEncoderFactory)
                 .setVideoDecoderFactory(videoDecoderFactory)
                 .apply {

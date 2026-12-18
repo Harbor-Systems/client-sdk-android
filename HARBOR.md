@@ -1,0 +1,65 @@
+# Harbor build of the LiveKit Android SDK
+
+This fork exists for one change. Harbor's Monitor connects one LiveKit `Room` per camera in a
+single process, and from LiveKit 2.24.0 on (WebRTC m144) the remote audio crackles as soon as two
+rooms play at once. The fork stops LiveKit from sharing one audio processing module (APM) between
+rooms. Everything else is upstream, unchanged.
+
+Branches are named `harbor/v<upstream tag>`; the one in use is `harbor/v2.29.0`, published as
+`co.harbor:livekit-android:2.29.0-harbor.<n>` to
+`https://maven.pkg.github.com/Harbor-Systems/android-shared`.
+
+## The problem
+
+`RTCModule.peerConnectionFactoryManager` installed `CustomAudioProcessingFactory`'s
+`ExternalAudioProcessingFactory` in every `PeerConnectionFactory`. On the native side that factory
+hands out one static, process-wide APM (`default_processor_ptr` in
+`external_audio_processing_factory.cc`), so every room's factory gets the same instance.
+
+Since WebRTC m144 the APM's `maximum_internal_processing_rate` defaults to 32 kHz, and its render
+stream is processed and written back into what plays. With two rooms, two playout threads call the
+same APM every 10 ms: a probe on the render path saw `numFrames=320, numBands=2` (32 kHz) from two
+threads at about 100 calls a second each, and the audio crackled. With one room, or with the second
+room disconnected, it is clean. LiveKit 2.23.1 (WebRTC m137) did not crackle.
+
+Upstream reports: [livekit/libwebrtc#372](https://github.com/livekit/libwebrtc/issues/372) (the
+native cause) and
+[livekit/client-sdk-android#1105](https://github.com/livekit/client-sdk-android/issues/1105) (an
+option to skip the shared factory).
+
+## The change
+
+`peerConnectionFactoryManager` no longer calls `setAudioProcessingFactory(...)`, so each
+`PeerConnectionFactory` builds WebRTC's built-in APM of its own (echo cancellation, noise
+suppression, gain control and the high-pass filter stay on). `RTCModuleAudioProcessingTest` in
+`livekit-android-test` fails if the call comes back.
+
+What it costs: `LiveKitOverrides.audioOptions.audioProcessorOptions` and custom audio processors
+(`AudioProcessingController`) no longer have any effect, because the factory they plug into is no
+longer installed. The Monitor uses neither. The providers stay, because `Room` and
+`LocalAudioTrack` still inject the controller.
+
+## Moving to a new upstream tag
+
+1. `git fetch upstream --tags`, then `git switch -c harbor/v<tag> v<tag>`.
+2. Cherry-pick the commits of the current `harbor/v…` branch that are not upstream (this file, the
+   APM change with its test, and the publishing coordinates); bump `VERSION_NAME` to
+   `<tag>-harbor.1`.
+3. Run `./gradlew :livekit-android-test:testDebugUnitTest`; `RTCModuleAudioProcessingTest` must
+   pass.
+4. Check the WebRTC version the tag pulls (`io.github.webrtc-sdk:android-prefixed` in
+   `gradle/libs.versions.toml`). LiveKit 2.29.1 and later are on WebRTC 150, where a remote video
+   track recreated at join can lose its sink and stay black
+   ([livekit/libwebrtc#330](https://github.com/livekit/libwebrtc/pull/330)); do not move past 2.29.0
+   until that fix is in the WebRTC build the tag uses.
+
+The `protocol` submodule's URL is relative (`../protocol.git`), which from this fork points at a
+repository Harbor does not have. Clone with
+`git config submodule.protocol.url https://github.com/livekit/protocol.git` before
+`git submodule update --init`.
+
+## When to drop the fork
+
+When LiveKit ships either a per-factory APM (libwebrtc #372) or an SDK option to skip the shared
+factory (client-sdk-android #1105), move LiveKitViews back to `io.livekit:livekit-android` and
+archive this fork.
