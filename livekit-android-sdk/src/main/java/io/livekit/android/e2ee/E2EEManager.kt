@@ -125,10 +125,12 @@ constructor(
         val frameCryptor = addRtpReceiver(rtpReceiver!!, participant.identity!!, publication.sid, publication.track!!.kind.name.lowercase())
         frameCryptor.setObserver { trackId, state ->
             LKLog.i { "Receiver::onFrameCryptionStateChanged: $trackId, state:  $state" }
+            // Closing the room clears the track; throwing here aborts the process from native code.
+            val currentTrack = publication.track ?: return@setObserver
             emitEvent(
                 RoomEvent.TrackE2EEStateEvent(
                     room,
-                    publication.track!!,
+                    currentTrack,
                     publication,
                     participant,
                     state = e2eeStateFromFrameCryptoState(state),
@@ -160,10 +162,12 @@ constructor(
         val frameCryptor = addRtpSender(rtpSender, participant.identity!!, publication.sid, publication.track!!.kind.name.lowercase())
         frameCryptor.setObserver { trackId, state ->
             LKLog.i { "Sender::onFrameCryptionStateChanged: $trackId, state:  $state" }
+            // Closing the room clears the track; throwing here aborts the process from native code.
+            val currentTrack = publication.track ?: return@setObserver
             emitEvent(
                 RoomEvent.TrackE2EEStateEvent(
                     room,
-                    publication.track!!,
+                    currentTrack,
                     publication,
                     participant,
                     state = e2eeStateFromFrameCryptoState(state),
