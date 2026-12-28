@@ -671,8 +671,9 @@ constructor(
     fun release() {
         disconnect()
         // disconnect() returns at once if another thread is already disconnecting the room, so the
-        // peer connections may still be open. They must be closed before the factory that owns
-        // their threads is, or their audio threads use freed memory.
+        // frame encryption and the peer connections may still be running. They must be closed before
+        // the factory that owns their threads is, or their own threads use freed memory.
+        engine.e2EEManager?.dispose()
         engine.closePeerConnections()
         closeableManager.close()
     }

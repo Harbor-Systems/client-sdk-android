@@ -17,6 +17,7 @@
 package io.livekit.android.room
 
 import io.livekit.android.audio.AudioHandler
+import io.livekit.android.e2ee.E2EEManager
 import io.livekit.android.memory.CloseableManager
 import io.livekit.android.test.MockE2ETest
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -25,6 +26,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.whenever
 import org.robolectric.RobolectricTestRunner
 
 /**
@@ -39,24 +42,17 @@ class RoomReleaseMockE2ETest : MockE2ETest() {
 
     private fun replaceField(name: String, value: Any) = field(name).set(room, value)
 
-    /** The states of the publisher and the subscriber when the room's resources are released. */
-    private fun recordStatesAtResourceRelease(): List<IceConnectionState> {
-        val states = mutableListOf<IceConnectionState>()
-        val connections = listOf(getPublisherPeerConnection(), getSubscriberPeerConnection())
-        val closeableManager = field("closeableManager").get(room) as CloseableManager
-        closeableManager.registerClosable { states += connections.map { it.iceConnectionState() } }
-        return states
-    }
+    private fun resources() = field("closeableManager").get(room) as CloseableManager
 
-    @Test
-    fun releaseDuringAnotherDisconnectClosesPeerConnectionsFirst() = runTest {
-        connect()
-        val statesAtRelease = recordStatesAtResourceRelease()
+    /** The mock server answers a leave request at once, which would close the engine first. */
+    private fun ignoreLeaveRequests() = wsFactory.registerSignalRequestHandler { it.hasLeave() }
 
-        // The mock server answers a leave request at once, which would close the engine first.
-        wsFactory.registerSignalRequestHandler { it.hasLeave() }
-        // The room reports DISCONNECTED, and stops its audio handler, before it closes the engine:
-        // release it from inside that gap, as another thread would.
+    /**
+     * The room reports DISCONNECTED, and stops its audio handler, before it closes the engine:
+     * releases it from inside that gap, as another thread would.
+     */
+    private fun releaseInsideDisconnect() {
+        ignoreLeaveRequests()
         replaceField(
             "audioHandler",
             object : AudioHandler {
@@ -65,6 +61,22 @@ class RoomReleaseMockE2ETest : MockE2ETest() {
             },
         )
         room.disconnect()
+    }
+
+    /** The states of the publisher and the subscriber when the room's resources are released. */
+    private fun recordStatesAtResourceRelease(): List<IceConnectionState> {
+        val states = mutableListOf<IceConnectionState>()
+        val connections = listOf(getPublisherPeerConnection(), getSubscriberPeerConnection())
+        resources().registerClosable { states += connections.map { it.iceConnectionState() } }
+        return states
+    }
+
+    @Test
+    fun releaseDuringAnotherDisconnectClosesPeerConnectionsFirst() = runTest {
+        connect()
+        val statesAtRelease = recordStatesAtResourceRelease()
+
+        releaseInsideDisconnect()
 
         assertEquals(listOf(IceConnectionState.CLOSED, IceConnectionState.CLOSED), statesAtRelease)
     }
@@ -88,5 +100,22 @@ class RoomReleaseMockE2ETest : MockE2ETest() {
 
         assertThrows(NullPointerException::class.java) { getPublisherPeerConnection() }
         assertThrows(NullPointerException::class.java) { getSubscriberPeerConnection() }
+    }
+
+    @Test
+    fun releaseDuringAnotherDisconnectDisposesFrameEncryptionFirst() = runTest {
+        connect()
+        val calls = mutableListOf<String>()
+        val e2eeManager = mock<E2EEManager>()
+        whenever(e2eeManager.dispose()).thenAnswer {
+            calls.add("encryption")
+            Unit
+        }
+        component.rtcEngine().e2EEManager = e2eeManager
+        resources().registerClosable { calls += "resources" }
+
+        releaseInsideDisconnect()
+
+        assertEquals(listOf("encryption", "resources"), calls)
     }
 }

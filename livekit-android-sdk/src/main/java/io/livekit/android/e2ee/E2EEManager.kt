@@ -49,7 +49,13 @@ constructor(
     dataPacketCryptorManagerFactory: DataPacketCryptorManager.Factory,
 ) {
     private var room: Room? = null
+
+    /**
+     * Also the lock for itself and [isDisposed]. Never create a cryptor while holding it: that waits
+     * for WebRTC's signaling thread, which may itself be waiting here to add a track.
+     */
     private val frameCryptors = mutableMapOf<Pair<String, Participant.Identity>, FrameCryptor>()
+    private var isDisposed = false
     private var algorithm: FrameCryptorAlgorithm = FrameCryptorAlgorithm.AES_GCM
     private lateinit var emitEvent: (roomEvent: RoomEvent) -> Unit?
 
@@ -58,9 +64,11 @@ constructor(
     var enabled: Boolean = false
         set(value) {
             field = value
-            for (item in frameCryptors.entries) {
-                val frameCryptor = item.value
-                frameCryptor.isEnabled = enabled
+            synchronized(frameCryptors) {
+                for (item in frameCryptors.entries) {
+                    val frameCryptor = item.value
+                    frameCryptor.isEnabled = enabled
+                }
             }
         }
 
@@ -137,17 +145,11 @@ constructor(
                 ),
             )
         }
+        keepFrameCryptor(publication.sid, participant.identity!!, frameCryptor)
     }
 
     fun removeSubscribedTrack(track: Track, publication: TrackPublication, participant: RemoteParticipant, room: Room) {
-        val trackId = publication.sid
-        val participantId = participant.identity
-        val frameCryptor = frameCryptors.get(trackId to participantId)
-        if (frameCryptor != null) {
-            frameCryptor.isEnabled = false
-            frameCryptor.dispose()
-            frameCryptors.remove(trackId to participantId)
-        }
+        removeFrameCryptor(publication.sid, participant.identity)
     }
 
     fun addPublishedTrack(track: Track, publication: TrackPublication, participant: LocalParticipant, room: Room) {
@@ -174,17 +176,11 @@ constructor(
                 ),
             )
         }
+        keepFrameCryptor(publication.sid, participant.identity!!, frameCryptor)
     }
 
     fun removePublishedTrack(track: Track, publication: TrackPublication, participant: LocalParticipant, room: Room) {
-        val trackId = publication.sid
-        val participantId = participant.identity
-        val frameCryptor = frameCryptors.get(trackId to participantId)
-        if (frameCryptor != null) {
-            frameCryptor.isEnabled = false
-            frameCryptor.dispose()
-            frameCryptors.remove(trackId to participantId)
-        }
+        removeFrameCryptor(publication.sid, participant.identity)
     }
 
     private fun e2eeStateFromFrameCryptoState(state: FrameCryptionState?): E2EEState {
@@ -209,7 +205,6 @@ constructor(
             keyProvider.rtcKeyProvider,
         )
 
-        frameCryptors[trackId to participantId] = frameCryptor
         frameCryptor.isEnabled = enabled
         frameCryptor.keyIndex = keyProvider.getLatestKeyIndex(participantId.value)
         return frameCryptor
@@ -224,7 +219,6 @@ constructor(
             keyProvider.rtcKeyProvider,
         )
 
-        frameCryptors[trackId to participantId] = frameCryptor
         frameCryptor.isEnabled = enabled
         frameCryptor.keyIndex = keyProvider.getLatestKeyIndex(participantId.value)
         return frameCryptor
@@ -246,15 +240,44 @@ constructor(
         LKLog.d { "ratchetSharedKey: newKey: $newKey" }
     }
 
-    internal fun cleanup() {
-        for (frameCryptor in frameCryptors.values) {
-            frameCryptor.dispose()
+    /** Keeps a fully set up cryptor, or disposes it if the room closed in the meantime. */
+    private fun keepFrameCryptor(trackId: String, participantId: Participant.Identity, frameCryptor: FrameCryptor) {
+        synchronized(frameCryptors) {
+            if (isDisposed) {
+                frameCryptor.dispose()
+            } else {
+                frameCryptors[trackId to participantId] = frameCryptor
+            }
         }
-        frameCryptors.clear()
     }
 
+    private fun removeFrameCryptor(trackId: String, participantId: Participant.Identity?) {
+        synchronized(frameCryptors) {
+            val frameCryptor = frameCryptors.remove(trackId to participantId) ?: return
+            frameCryptor.isEnabled = false
+            frameCryptor.dispose()
+        }
+    }
+
+    internal fun cleanup() {
+        synchronized(frameCryptors) {
+            for (frameCryptor in frameCryptors.values) {
+                frameCryptor.dispose()
+            }
+            frameCryptors.clear()
+        }
+    }
+
+    /**
+     * Each cryptor has a thread that posts to a thread of the PeerConnectionFactory, so this must
+     * come before the factory is disposed. Safe to call again.
+     */
     internal fun dispose() {
-        dataPacketCryptorManager.dispose()
+        synchronized(frameCryptors) {
+            isDisposed = true
+            cleanup()
+            dataPacketCryptorManager.dispose()
+        }
     }
 
     fun encrypt(byteArray: ByteArray): EncryptedPacket? {

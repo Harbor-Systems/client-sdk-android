@@ -42,6 +42,7 @@ import org.mockito.kotlin.any
 import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import org.robolectric.RobolectricTestRunner
@@ -51,7 +52,7 @@ import org.robolectric.RobolectricTestRunner
  * process, and can do so after the track was unpublished and [TrackPublication.track] cleared.
  */
 @RunWith(RobolectricTestRunner::class)
-class E2EEManagerStateObserverTest {
+class E2EEManagerTest {
 
     private val room = mock<Room>()
     private val cryptor = mock<FrameCryptor>()
@@ -62,7 +63,7 @@ class E2EEManagerStateObserverTest {
             override fun create(keyProvider: KeyProvider): DataPacketCryptorManager = ReversingDataPacketCryptorManager()
         }
         return E2EEManager(NoopKeyProvider(), mock<PeerConnectionFactory>(), cryptorManagerFactory).apply {
-            setup(this@E2EEManagerStateObserverTest.room) { events += it }
+            setup(this@E2EEManagerTest.room) { events += it }
         }
     }
 
@@ -88,8 +89,8 @@ class E2EEManagerStateObserverTest {
         assertEquals(E2EEState.OK, event.state)
     }
 
-    @Test
-    fun receiverStateAfterTrackCleared() {
+    /** Runs [block] with a subscribed camera track whose frames [cryptor] decrypts. */
+    private fun withRemoteTrack(block: (track: RemoteAudioTrack, publication: TrackPublication, participant: RemoteParticipant) -> Unit) {
         mockStatic(FrameCryptorFactory::class.java).use { factory ->
             factory.`when`<FrameCryptor> {
                 FrameCryptorFactory.createFrameCryptorForRtpReceiver(any(), any(), any(), any(), anyOrNull())
@@ -97,14 +98,42 @@ class E2EEManagerStateObserverTest {
             val receiver = mock<RtpReceiver>()
             val track = mock<RemoteAudioTrack>()
             whenever(track.receiver).thenReturn(receiver)
-            val publication = publicationOf(track)
             val participant = mock<RemoteParticipant>()
             whenever(participant.identity).thenReturn(Participant.Identity("camera"))
-
-            manager().addSubscribedTrack(track, publication, participant, room)
-
-            assertOnlyPublishedTrackReportsState(track, publication)
+            block(track, publicationOf(track), participant)
         }
+    }
+
+    @Test
+    fun receiverStateAfterTrackCleared() = withRemoteTrack { track, publication, participant ->
+        manager().addSubscribedTrack(track, publication, participant, room)
+
+        assertOnlyPublishedTrackReportsState(track, publication)
+    }
+
+    // A cryptor's own thread posts to a thread of the PeerConnectionFactory for as long as it lives.
+    @Test
+    fun disposeDisposesTheCryptorsOnce() = withRemoteTrack { track, publication, participant ->
+        val manager = manager()
+        manager.addSubscribedTrack(track, publication, participant, room)
+
+        manager.dispose()
+        verify(cryptor).dispose()
+
+        manager.dispose()
+        manager.removeSubscribedTrack(track, publication, participant, room)
+
+        verify(cryptor, times(1)).dispose()
+    }
+
+    @Test
+    fun cryptorOfATrackAddedAfterDisposeIsDisposed() = withRemoteTrack { track, publication, participant ->
+        val manager = manager()
+        manager.dispose()
+
+        manager.addSubscribedTrack(track, publication, participant, room)
+
+        verify(cryptor, times(1)).dispose()
     }
 
     @Test
