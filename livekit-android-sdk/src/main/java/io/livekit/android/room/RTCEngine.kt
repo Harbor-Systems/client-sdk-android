@@ -226,6 +226,9 @@ internal constructor(
     @Volatile
     private var isClosed = true
 
+    /** Set by [closePeerConnections]; only read and written on the RTC thread. */
+    private var isReleased = false
+
     @Volatile
     private var hasPublished = false
 
@@ -310,13 +313,15 @@ internal constructor(
         return@coroutineScope joinResponse
     }
 
+    /** False once configured, and after a release that came while the join was under way. */
+    private fun needsPeerConnections() = !isReleased && (publisher == null || subscriber == null)
+
     private suspend fun configure(joinResponse: JoinResponse, connectOptions: ConnectOptions) {
         launchBlockingOnRTCThread(rtcThreadToken) {
             configurationLock.withCheckLock(
                 {
                     ensureActive()
-                    if (publisher != null && subscriber != null) {
-                        // already configured
+                    if (!needsPeerConnections()) {
                         return@launchBlockingOnRTCThread
                     }
                 },
@@ -518,7 +523,24 @@ internal constructor(
     }
 
     private fun closeResources(reason: String) {
+        disposePeerConnections()
+        client.close(reason = reason)
+    }
+
+    /**
+     * Closes any peer connection still open and prevents new ones, whatever state the engine is in.
+     *
+     * The peer connections run on threads owned by the PeerConnectionFactory, so they must be gone
+     * before it is disposed. [close] does not guarantee that: it returns at once if another thread
+     * has started closing the engine, even if that thread has not reached the peer connections yet.
+     */
+    internal fun closePeerConnections() {
+        disposePeerConnections(released = true)
+    }
+
+    private fun disposePeerConnections(released: Boolean = false) {
         executeBlockingOnRTCThread(rtcThreadToken) {
+            isReleased = isReleased || released
             runBlocking {
                 configurationLock.withLock {
                     publisherObserver.connectionChangeListener = null
@@ -548,7 +570,6 @@ internal constructor(
                 }
             }
         }
-        client.close(reason = reason)
     }
 
     /**

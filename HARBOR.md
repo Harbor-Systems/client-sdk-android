@@ -1,9 +1,9 @@
 # Harbor build of the LiveKit Android SDK
 
-This fork exists for one change. Harbor's Monitor connects one LiveKit `Room` per camera in a
-single process, and from LiveKit 2.24.0 on (WebRTC m144) the remote audio crackles as soon as two
-rooms play at once. The fork stops LiveKit from sharing one audio processing module (APM) between
-rooms. Everything else is upstream, unchanged.
+This fork exists for the first of the changes below. Harbor's Monitor connects one LiveKit `Room` per
+camera in a single process, and from LiveKit 2.24.0 on (WebRTC m144) the remote audio crackles as
+soon as two rooms play at once. The fork stops LiveKit from sharing one audio processing module (APM) between
+rooms. It also carries a crash fix for closing a room. Everything else is upstream, unchanged.
 
 Branches are named `harbor/v<upstream tag>`, each starting at that tag; the one in use is
 `harbor/v2.29.0`, published from its head as `co.harbor:livekit-android:2.29.0-harbor.<n>` to
@@ -40,14 +40,27 @@ What it costs: `LiveKitOverrides.audioOptions.audioProcessorOptions` and custom 
 longer installed. The Monitor uses neither. The providers stay, because `Room` and
 `LocalAudioTrack` still inject the controller.
 
+## Crash fix when a room closes
+
+The fault aborts the whole app from native code, and upstream's `main` still has it (checked
+2026-12-28, after 2.32.0).
+
+- **`Room.release()` closes the peer connections before the factory.** `Room` reports `DISCONNECTED`
+  before it closes its engine, and `RTCEngine` marks itself closed before it closes its peer
+  connections. A `release()` that arrives in between found `disconnect()` returning at once and
+  disposed the `PeerConnectionFactory`, and with it the worker thread the live audio streams post to:
+  a SIGSEGV or SIGBUS in `AudioEncoder` or `AudioTrackJavaThread`. `release()` now calls
+  `RTCEngine.closePeerConnections()` first. `RoomReleaseMockE2ETest` covers it.
+
 ## Moving to a new upstream tag
 
 1. `git fetch upstream --tags`, then `git switch -c harbor/v<tag> v<tag>`.
 2. Cherry-pick the commits of the current `harbor/v…` branch that are not upstream (this file, the
-   APM change with its test, and the publishing coordinates); bump `VERSION_NAME` to
-   `<tag>-harbor.1`.
+   APM change and the crash fix with their tests, and the publishing coordinates); bump
+   `VERSION_NAME` to `<tag>-harbor.1`.
 3. Run `./gradlew :livekit-android-test:testDebugUnitTest`; `RTCModuleAudioProcessingTest` must
-   pass. Run `./gradlew :livekit-android-sdk:detektRelease`: the release baseline keys two findings on
+   pass, and so must `RoomReleaseMockE2ETest`. Run
+   `./gradlew :livekit-android-sdk:detektRelease`: the release baseline keys two findings on
    `peerConnectionFactoryManager`'s source text, so if the tag changed that function, update those
    two entries in `livekit-android-sdk/detekt-baseline-release.xml` (regenerate with
    `detektBaselineRelease` and keep only the `RTCModule` lines).
@@ -65,5 +78,5 @@ repository Harbor does not have. Clone with
 ## When to drop the fork
 
 When LiveKit ships either a per-factory APM (libwebrtc #372) or an SDK option to skip the shared
-factory (client-sdk-android #1105), move LiveKitViews back to `io.livekit:livekit-android` and
-archive this fork.
+factory (client-sdk-android #1105), and the crash fix is upstream too, move LiveKitViews back to
+`io.livekit:livekit-android` and archive this fork.

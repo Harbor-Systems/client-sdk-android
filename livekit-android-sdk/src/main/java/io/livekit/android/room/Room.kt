@@ -670,6 +670,10 @@ constructor(
      */
     fun release() {
         disconnect()
+        // disconnect() returns at once if another thread is already disconnecting the room, so the
+        // peer connections may still be open. They must be closed before the factory that owns
+        // their threads is, or their audio threads use freed memory.
+        engine.closePeerConnections()
         closeableManager.close()
     }
 
