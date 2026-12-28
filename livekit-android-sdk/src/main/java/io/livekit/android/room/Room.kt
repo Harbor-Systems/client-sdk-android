@@ -256,7 +256,6 @@ constructor(
                 State.DISCONNECTED -> {
                     audioHandler.stop()
                     communicationWorkaround.stop()
-                    audioRecordPrewarmer.stop()
                 }
 
                 else -> {}
@@ -1074,8 +1073,14 @@ constructor(
                 hasLostConnectivity = false
 
                 state = State.DISCONNECTED
-                cleanupRoom()
-                engine.close()
+                try {
+                    cleanupRoom()
+                    engine.close()
+                } finally {
+                    // Only once the connections are closed: WebRTC may be starting the recorder of
+                    // an open one, and aborts the process if it is stopped under it.
+                    audioRecordPrewarmer.stop()
+                }
 
                 localParticipant.dispose()
 

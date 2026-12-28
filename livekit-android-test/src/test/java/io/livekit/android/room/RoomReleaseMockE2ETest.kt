@@ -17,8 +17,10 @@
 package io.livekit.android.room
 
 import io.livekit.android.audio.AudioHandler
+import io.livekit.android.audio.AudioRecordPrewarmer
 import io.livekit.android.e2ee.E2EEManager
 import io.livekit.android.memory.CloseableManager
+import io.livekit.android.room.track.LocalAudioTrackOptions
 import io.livekit.android.test.MockE2ETest
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import livekit.org.webrtc.PeerConnection.IceConnectionState
@@ -118,4 +120,41 @@ class RoomReleaseMockE2ETest : MockE2ETest() {
 
         assertEquals(listOf("encryption", "resources"), calls)
     }
+
+    // WebRTC may be starting the recorder of a connection that is still open.
+    @Test
+    fun microphoneStopsAfterPeerConnectionsClose() = runTest {
+        connect()
+        val connections = listOf(getPublisherPeerConnection(), getSubscriberPeerConnection())
+        val statesAtStop = mutableListOf<IceConnectionState>()
+        onMicrophoneStop { statesAtStop += connections.map { it.iceConnectionState() } }
+        ignoreLeaveRequests()
+
+        room.disconnect()
+
+        assertEquals(listOf(IceConnectionState.CLOSED, IceConnectionState.CLOSED), statesAtStop)
+    }
+
+    @Test
+    fun microphoneStopsWhenClosingTheRoomFails() = runTest {
+        connect()
+        val e2eeManager = mock<E2EEManager>()
+        whenever(e2eeManager.dispose()).thenThrow(IllegalStateException("cannot dispose"))
+        replaceField("e2eeManager", e2eeManager)
+        var stops = 0
+        onMicrophoneStop { stops++ }
+        ignoreLeaveRequests()
+
+        assertThrows(IllegalStateException::class.java) { room.disconnect() }
+
+        assertEquals(1, stops)
+    }
+
+    private fun onMicrophoneStop(action: () -> Unit) = replaceField(
+        "audioRecordPrewarmer",
+        object : AudioRecordPrewarmer {
+            override fun prewarm(options: LocalAudioTrackOptions) = Unit
+            override fun stop() = action()
+        },
+    )
 }

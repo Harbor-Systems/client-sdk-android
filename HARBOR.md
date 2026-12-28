@@ -59,6 +59,9 @@ These faults abort the whole app from native code, and upstream's `main` still h
   posts to the factory's signaling thread. Nothing disposed them, so they outlived the factory: a
   SIGSEGV in `FrameCryptorTransformer`, and a few threads leaked with every room. `E2EEManagerTest`
   and `RoomReleaseMockE2ETest` cover it.
+- **The microphone stops after the peer connections close**, not before. WebRTC could be starting the
+  recorder of a connection that was still open, and its `WebRtcAudioRecord` aborts with an
+  `AssertionError` when the recorder is gone. `RoomReleaseMockE2ETest` covers it.
 
 ## Moving to a new upstream tag
 
